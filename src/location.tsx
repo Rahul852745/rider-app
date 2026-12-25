@@ -1,5 +1,7 @@
+import Constants, { ExecutionEnvironment } from 'expo-constants';
 import * as Location from 'expo-location';
-import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import * as TaskManager from 'expo-task-manager';
+import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, View } from 'react-native';
 import { api } from './api';
 import { Icon } from './art';
@@ -19,19 +21,54 @@ export function metresBetween(a: Point, b: Point) {
   return Math.round(12742000 * Math.asin(Math.sqrt(h)));
 }
 
-/** During a shift, sends the phone's position to the store every few seconds while the app is open. */
+const TASK = 'rider-location';
+const OPTIONS = { accuracy: Location.Accuracy.High, timeInterval: 4000, distanceInterval: 0 };
+/** Our own Android build keeps sending behind Maps and with the screen locked. Expo Go and the browser cannot. */
+export const inBackground = Platform.OS === 'android' && Constants.executionEnvironment !== ExecutionEnvironment.StoreClient;
+let listener: ((p: Location.LocationObject) => void) | null = null;
+if (inBackground) {
+  TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TASK, async ({ data }) => {
+    const p = data?.locations?.at(-1);
+    if (p) listener?.(p);
+  });
+}
+
+// Starting and stopping wait for each other, so a quick stop and start cannot end up stopped.
+let turn: Promise<unknown> = Promise.resolve();
+const next = (work: () => Promise<unknown>) => (turn = turn.then(work, work));
+const stopTask = () => next(async () => { if (await Location.hasStartedLocationUpdatesAsync(TASK)) await Location.stopLocationUpdatesAsync(TASK); }).catch(() => {});
+
+/** Calls `onPosition` every few seconds until the function it returns is called. */
+function follow(onPosition: (p: Location.LocationObject) => void, failed: () => void) {
+  if (inBackground) {
+    listener = onPosition;
+    // Android shows this notification for as long as the app follows the phone.
+    next(() => Location.startLocationUpdatesAsync(TASK, {
+      ...OPTIONS, foregroundService: { notificationTitle: 'You are on shift', notificationBody: 'Your location is shared until your shift ends.', notificationColor: C.green, killServiceOnDestroy: true },
+    })).catch(failed);
+    return () => { if (listener === onPosition) listener = null; stopTask(); };
+  }
+  let stopped = false;
+  let watch: Location.LocationSubscription | undefined;
+  Location.watchPositionAsync(OPTIONS, onPosition, failed).then((w) => { if (stopped) w.remove(); else watch = w; }, failed);
+  return () => { stopped = true; watch?.remove(); };
+}
+
+/** During a shift, sends the phone's position to the store every few seconds. */
 export function LocationProvider({ children }: { children: ReactNode }) {
   const { home } = useStore();
   const onShift = !!home?.rider.onShift;
   const [state, setState] = useState<State>('checking');
   const [at, setAt] = useState<Point | null>(null);
-  const latest = useRef<Location.LocationObject | null>(null);
 
   const read = useCallback(async (permission: Location.LocationPermissionResponse) => {
     if (!permission.granted) return setState(permission.canAskAgain && !(Platform.OS === 'web' && permission.status === 'denied') ? 'ask' : 'blocked');
     setState((await Location.hasServicesEnabledAsync()) ? 'on' : 'off');
   }, []);
   const check = useCallback(() => { Location.getForegroundPermissionsAsync().then(read).catch(() => setState('off')); }, [read]);
+  // Left over from a shift that ended while the app was closed.
+  const offShift = !!home && !onShift;
+  useEffect(() => { if (offShift && inBackground) stopTask(); }, [offShift]);
   useEffect(() => {
     if (!onShift) return;
     check();
@@ -49,22 +86,18 @@ export function LocationProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!onShift || state !== 'on') return;
     let live = true;
-    let watch: Location.LocationSubscription | undefined;
     let sent = 0;
     const failed = () => { if (live) setState('off'); };
-    Location.watchPositionAsync({ accuracy: Location.Accuracy.High, timeInterval: 4000, distanceInterval: 0 }, (p) => {
+    const stop = follow((p) => {
       if (!live) return;
-      latest.current = p;
       setAt({ lat: p.coords.latitude, lng: p.coords.longitude });
-    }, failed).then((w) => { if (live) watch = w; else w.remove(); }, failed);
-    const timer = setInterval(() => {
-      const p = latest.current;
-      if (!p || p.timestamp === sent) return;
-      sent = p.timestamp;
+      // Sent from here and not from a timer, because timers stand still while the app is in the background.
+      if (Date.now() - sent < 3500) return;
+      sent = Date.now();
       // A lost one does not matter, the next is seconds away.
       api('PUT', '/rider/location', { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy }).catch(() => {});
-    }, 4000);
-    return () => { live = false; watch?.remove(); clearInterval(timer); latest.current = null; setAt(null); };
+    }, failed);
+    return () => { live = false; stop(); setAt(null); };
   }, [onShift, state]);
 
   const fix = useCallback(() => {

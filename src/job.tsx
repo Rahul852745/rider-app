@@ -3,7 +3,7 @@ import { Linking, Pressable, ScrollView, StyleProp, View, ViewStyle } from 'reac
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Offer, Order } from './api';
 import { Icon, IconName } from './art';
-import { LocationNote, metresBetween, useLocation } from './location';
+import { inBackground, LocationNote, metresBetween, useLocation } from './location';
 import { LiveMap } from './map';
 import { useStore } from './store';
 import { C, plural, rupees } from './theme';
@@ -93,7 +93,7 @@ function OnTheWay({ order: o }: { order: Order }) {
         {home && <LiveMap store={home.storeAt} home={o.address} rider={me} top={top + (state === 'on' ? 110 : 180)} label={`Map to ${place(o.address)}`} />}
         <View style={{ position: 'absolute', top: top + 12, left: 16, right: 16, gap: 10 }}>
         <Pressable accessibilityRole="link" onPress={maps} style={[s.row, { backgroundColor: C.green, borderRadius: 16, padding: 14, gap: 14 }]}>
-          <Icon name="route" color={C.white} size={30} /><View style={{ flex: 1 }}><T size={17} weight={700} color={C.white}>Open route in Maps</T><T size={14} color={C.onGreen}>Your position pauses while Maps is open</T></View><Icon name="right" color={C.white} size={18} />
+          <Icon name="route" color={C.white} size={30} /><View style={{ flex: 1 }}><T size={17} weight={700} color={C.white}>Open route in Maps</T><T size={14} color={C.onGreen}>{inBackground ? 'Turn-by-turn directions' : 'Your position pauses while Maps is open'}</T></View><Icon name="right" color={C.white} size={18} />
         </Pressable>
         <LocationNote small />
         </View>
