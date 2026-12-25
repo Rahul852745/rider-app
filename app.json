@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Your app name Rider",
+    "slug": "delivery-rider-app",
+    "scheme": "deliveryrider",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#0B3D2E",
+    "ios": { "supportsTablet": false, "bundleIdentifier": "com.example.deliveryrider" },
+    "android": { "package": "com.example.deliveryrider" },
+    "web": { "bundler": "metro", "output": "single" },
+    "plugins": ["expo-router", ["expo-location", { "locationWhenInUsePermission": "Customers see you on the map while you bring their order." }], ["expo-splash-screen", { "backgroundColor": "#0B3D2E" }]]
+  }
+}
